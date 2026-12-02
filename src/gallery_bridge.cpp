@@ -171,7 +171,8 @@ Dictionary GalleryBridge::save_image(
         filename += ".png";
     }
 
-    values->call("put", String("display_name"), filename);
+    // MediaStore.MediaColumns.DISPLAY_NAME is actually "_display_name".
+    values->call("put", String("_display_name"), filename);
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not set image filename: ") + java_error;
