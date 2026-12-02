@@ -1,23 +1,54 @@
 # Godot Gallery Bridge
 
-A C++ GDExtension for saving Godot `Image` resources into Android's shared image
-collection through Android `MediaStore`.
+Godot Gallery Bridge is being organized as a cross-platform gallery library.
+The Android backend is working and is preserved in this refactor.
 
-- C++ GDExtension only: no custom Java/Kotlin source and no AAR.
-- PNG and JPEG output, selected from the filename extension.
-- Returns a plain content-URI string to GDScript.
-- Builds Android ARM64, ARM32, x86_64 and x86 libraries with GitHub Actions.
-- Targets Android 10+ for the `RELATIVE_PATH` MediaStore workflow.
+## Current status
 
-## Build all Android architectures
+- Android: working C++ GDExtension.
+- Android ABIs: ARM64, ARM32, x86_64 and x86 are built by GitHub Actions.
+- PNG and JPEG saving: supported on Android.
+- iOS: planned; not implemented in this restructuring step.
 
-1. Push the project to GitHub's `main` or `master` branch, or run **Actions → Build Android GDExtension (All ABIs) → Run workflow**.
-2. Wait for all four architecture jobs and the packaging job to finish.
-3. Download the `GodotGalleryBridge-Android-All-ABIs` artifact.
-4. Copy its `addons/gallery_bridge/` folder into your Godot project, replacing the previous version.
-5. In the Android export preset, enable the architectures you want to ship. ARM64 is required for modern Google Play releases; ARM32 can be included for older 32-bit devices. x86 variants are mainly useful for emulators and compatible devices.
+## Source layout
 
-The package contains this layout:
+```text
+src/
+  gallery_bridge.cpp             Shared GDExtension-facing API
+  gallery_bridge.h               Shared GalleryBridge class
+  register_types.cpp             GDExtension registration
+  register_types.h
+  platforms/
+    android/
+      gallery_android.cpp        Existing, working MediaStore backend
+      gallery_android.h          Android backend interface
+
+ios/
+  README.md                      iOS implementation notes
+```
+
+The public Android GDScript API remains unchanged:
+
+```gdscript
+var gallery := GalleryBridge.new()
+
+var result: Dictionary = gallery.save_image(
+    image,
+    "Bible App",
+    "Psalm 119 105.png"
+)
+
+if result.get("ok", false):
+    print("Saved: ", result["uri"])
+else:
+    push_error(result.get("error", "Gallery save failed"))
+```
+
+## Build Android
+
+Push to `main` or `master`, or manually run **Actions → Build Android GDExtension (All ABIs)**.
+
+The workflow builds four separate `.so` binaries and packages the addon:
 
 ```text
 addons/gallery_bridge/
@@ -29,48 +60,19 @@ addons/gallery_bridge/
     x86/libgodot_gallery_bridge.so
 ```
 
-## GDScript API
+Copy the packaged `addons/gallery_bridge/` folder into your Godot project.
 
-```gdscript
-var gallery := GalleryBridge.new()
+## iOS direction
 
-func save_png(image: Image) -> void:
-    var result: Dictionary = gallery.save_image(
-        image,
-        "Bible App",
-        "Psalm 119 105.png"
-    )
-    if result.get("ok", false):
-        print("Saved: ", result["uri"])
-    else:
-        push_error(result.get("error", "Gallery save failed"))
+iOS is not just another `.so` target. Godot's documented iOS plugin mechanism uses a static `.a` library or an `.xcframework`, together with a `.gdip` plugin descriptor, placed under `res://ios/plugins/`. It is enabled in the iOS export preset.
 
-func save_jpeg(image: Image) -> void:
-    var result: Dictionary = gallery.save_image(
-        image,
-        "Bible App",
-        "Psalm 119 105.jpg"
-    )
-    if result.get("ok", false):
-        print("Saved: ", result["uri"])
-    else:
-        push_error(result.get("error", "Gallery save failed"))
-```
+For that reason, the iOS implementation will be added as a companion native iOS plugin using Objective-C++ and Apple's Photos framework. We will keep its GDScript-facing operations aligned with the Android API, while respecting the different iOS plugin-loading mechanism.
 
-`save_image(image: Image, album: String, filename: String) -> Dictionary`
+The iOS backend is deliberately not advertised as working yet. The current Android GDExtension remains unchanged in behavior.
 
-- `.png` saves as PNG.
-- `.jpg` and `.jpeg` save as JPEG at quality 0.92.
-- An empty or unrecognised extension falls back to `.png`.
-- On success the dictionary contains `ok`, `uri` (a GDScript String), `filename`, `album`, and `mime_type`.
-- On failure it contains `ok = false` and an `error` message.
+## Requirements
 
-`is_available() -> bool` reports whether the Android Java bridge singletons are available. It does not guarantee that a save operation will succeed.
-
-## Notes
-
-- Android 10+ is the target. Older Android versions need a separate legacy storage-permission and MediaStore implementation.
-- Inserting new media on Android 10+ normally does not require broad storage permission.
-- The extension intentionally does not request `MANAGE_EXTERNAL_STORAGE`.
-- For Android exports, include the ABI libraries corresponding to the architectures enabled in the export preset.
-- Use the `godot-cpp` release matching Godot 4.7 (`10.0.0-stable`, API 4.7 in this workflow).
+- Godot 4.7.x.
+- Matching `godot-cpp` release (`10.0.0-stable`, API 4.7 in the Android workflow).
+- Android SDK and NDK for Android builds.
+- macOS and Xcode for building and exporting the iOS plugin and app.
