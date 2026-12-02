@@ -19,22 +19,21 @@ static String get_java_exception(Object *java_wrapper) {
     }
 
     Variant exception = java_wrapper->call("get_exception");
-
-    // JavaClassWrapper.get_exception() may be represented as a null JavaObject
-    // rather than Variant::NIL when no Java exception is pending.
     if (exception.get_type() == Variant::NIL || variant_object(exception) == nullptr) {
         return "";
     }
 
     Object *exception_object = variant_object(exception);
-    if (exception_object != nullptr) {
-        Variant message = exception_object->call("toString");
-        if (message.get_type() != Variant::NIL) {
-            return message.stringify();
-        }
-    }
+    Variant message = exception_object->call("toString");
+    return message.get_type() == Variant::NIL ? exception.stringify() : message.stringify();
+}
 
-    return exception.stringify();
+static String get_java_object_string(Object *java_object) {
+    if (java_object == nullptr) {
+        return "";
+    }
+    Variant value = java_object->call("toString");
+    return value.get_type() == Variant::NIL ? String() : value.stringify();
 }
 
 void GalleryBridge::_bind_methods() {
@@ -48,8 +47,8 @@ void GalleryBridge::_bind_methods() {
 bool GalleryBridge::is_available() const {
 #ifdef ANDROID_ENABLED
     Engine *engine = Engine::get_singleton();
-    return engine->has_singleton("JavaClassWrapper")
-        && engine->has_singleton("AndroidRuntime");
+    return engine->has_singleton("JavaClassWrapper") &&
+        engine->has_singleton("AndroidRuntime");
 #else
     return false;
 #endif
@@ -73,9 +72,7 @@ Dictionary GalleryBridge::save_image(
     return result;
 #else
     Engine *engine = Engine::get_singleton();
-
-    if (!engine->has_singleton("JavaClassWrapper") ||
-        !engine->has_singleton("AndroidRuntime")) {
+    if (!engine->has_singleton("JavaClassWrapper") || !engine->has_singleton("AndroidRuntime")) {
         result["error"] = "JavaClassWrapper or AndroidRuntime is unavailable.";
         return result;
     }
@@ -83,32 +80,50 @@ Dictionary GalleryBridge::save_image(
     Object *java_wrapper = engine->get_singleton("JavaClassWrapper");
     Object *android_runtime = engine->get_singleton("AndroidRuntime");
 
-    // AndroidRuntime.getActivity() is documented by Godot and the Activity
-    // itself is a valid Android Context for ContentResolver access.
     Variant context_value = android_runtime->call("getActivity");
     String java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not get Android Activity: ") + java_error;
         return result;
     }
-
     Object *context = variant_object(context_value);
     if (context == nullptr) {
-        result["error"] = "AndroidRuntime.getActivity() returned null. Check that this is an exported Android build with AndroidRuntime enabled.";
+        result["error"] = "AndroidRuntime.getActivity() returned null.";
         return result;
     }
 
-    // Construct the MediaStore collection URI explicitly. Reading the
-    // EXTERNAL_CONTENT_URI static field through JavaClassWrapper can return null.
-    Variant uri_class_value = java_wrapper->call(
-        "wrap", String("android.net.Uri")
-    );
+    // Select PNG or JPEG from the filename extension. Unknown extensions fall back to PNG.
+    String filename = p_filename.strip_edges();
+    if (filename.is_empty()) {
+        filename = "godot_image.png";
+    }
+    String lower_filename = filename.to_lower();
+    bool use_jpeg = lower_filename.ends_with(".jpg") || lower_filename.ends_with(".jpeg");
+    if (!use_jpeg && !lower_filename.ends_with(".png")) {
+        filename += ".png";
+        lower_filename = filename.to_lower();
+    }
+
+    PackedByteArray image_data;
+    String mime_type;
+    if (use_jpeg) {
+        image_data = p_image->save_jpg_to_buffer(0.92f);
+        mime_type = "image/jpeg";
+    } else {
+        image_data = p_image->save_png_to_buffer();
+        mime_type = "image/png";
+    }
+    if (image_data.is_empty()) {
+        result["error"] = "Godot could not encode the image.";
+        return result;
+    }
+
+    Variant uri_class_value = java_wrapper->call("wrap", String("android.net.Uri"));
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not wrap android.net.Uri: ") + java_error;
         return result;
     }
-
     Object *uri_class = variant_object(uri_class_value);
     if (uri_class == nullptr) {
         result["error"] = "Could not wrap Android Uri class.";
@@ -123,9 +138,7 @@ Dictionary GalleryBridge::save_image(
         result["error"] = String("Could not create MediaStore URI: ") + java_error;
         return result;
     }
-
-    if (collection_uri.get_type() == Variant::NIL ||
-        variant_object(collection_uri) == nullptr) {
+    if (variant_object(collection_uri) == nullptr) {
         result["error"] = "Android Uri.parse returned a null URI.";
         return result;
     }
@@ -138,7 +151,6 @@ Dictionary GalleryBridge::save_image(
         result["error"] = String("Could not wrap ContentValues: ") + java_error;
         return result;
     }
-
     Object *values_class = variant_object(values_class_value);
     if (values_class == nullptr) {
         result["error"] = "Could not wrap Android ContentValues class.";
@@ -151,7 +163,6 @@ Dictionary GalleryBridge::save_image(
         result["error"] = String("Could not create ContentValues: ") + java_error;
         return result;
     }
-
     Object *values = variant_object(values_value);
     if (values == nullptr) {
         result["error"] = "Could not create Android ContentValues.";
@@ -162,44 +173,26 @@ Dictionary GalleryBridge::save_image(
     if (album.is_empty()) {
         album = "Godot";
     }
+    // Keep the album as a single folder name rather than allowing path traversal.
+    album = album.replace("/", "_").replace("\\", "_");
+    filename = filename.get_file();
 
-    String filename = p_filename.strip_edges();
-    if (filename.is_empty()) {
-        filename = "godot_image.png";
-    }
-    if (!filename.to_lower().ends_with(".png")) {
-        filename += ".png";
-    }
-
-    // MediaStore.MediaColumns.DISPLAY_NAME is actually "_display_name".
     values->call("put", String("_display_name"), filename);
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not set image filename: ") + java_error;
         return result;
     }
-
-    values->call("put", String("mime_type"), String("image/png"));
+    values->call("put", String("mime_type"), mime_type);
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not set image MIME type: ") + java_error;
         return result;
     }
-
-    values->call(
-        "put",
-        String("relative_path"),
-        String("Pictures/") + album
-    );
+    values->call("put", String("relative_path"), String("Pictures/") + album);
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not set image folder: ") + java_error;
-        return result;
-    }
-
-    PackedByteArray png = p_image->save_png_to_buffer();
-    if (png.is_empty()) {
-        result["error"] = "Godot could not encode the image as PNG.";
         return result;
     }
 
@@ -209,7 +202,6 @@ Dictionary GalleryBridge::save_image(
         result["error"] = String("Could not access ContentResolver: ") + java_error;
         return result;
     }
-
     Object *resolver = variant_object(resolver_value);
     if (resolver == nullptr) {
         result["error"] = "Could not access Android ContentResolver.";
@@ -222,7 +214,6 @@ Dictionary GalleryBridge::save_image(
         result["error"] = String("MediaStore insert failed: ") + java_error;
         return result;
     }
-
     Object *uri = variant_object(uri_value);
     if (uri == nullptr) {
         result["error"] = "MediaStore returned null without a Java exception.";
@@ -235,28 +226,24 @@ Dictionary GalleryBridge::save_image(
         result["error"] = String("Could not open MediaStore output stream: ") + java_error;
         return result;
     }
-
     Object *stream = variant_object(stream_value);
     if (stream == nullptr) {
         result["error"] = "Could not open the MediaStore output stream.";
         return result;
     }
 
-    // JavaClassWrapper marshals the PackedByteArray to Java byte[].
-    stream->call("write", png);
+    stream->call("write", image_data);
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not write image data: ") + java_error;
         return result;
     }
-
     stream->call("flush");
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not flush image data: ") + java_error;
         return result;
     }
-
     stream->call("close");
     java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
@@ -264,8 +251,13 @@ Dictionary GalleryBridge::save_image(
         return result;
     }
 
+    // Return a plain String instead of leaking a JavaObject into GDScript.
+    String saved_uri = get_java_object_string(uri);
     result["ok"] = true;
-    result["uri"] = uri_value;
+    result["uri"] = saved_uri;
+    result["filename"] = filename;
+    result["album"] = album;
+    result["mime_type"] = mime_type;
     return result;
 #endif
 }
