@@ -19,7 +19,10 @@ static String get_java_exception(Object *java_wrapper) {
     }
 
     Variant exception = java_wrapper->call("get_exception");
-    if (exception.get_type() == Variant::NIL) {
+
+    // JavaClassWrapper.get_exception() may be represented as a null JavaObject
+    // rather than Variant::NIL when no Java exception is pending.
+    if (exception.get_type() == Variant::NIL || variant_object(exception) == nullptr) {
         return "";
     }
 
@@ -80,16 +83,18 @@ Dictionary GalleryBridge::save_image(
     Object *java_wrapper = engine->get_singleton("JavaClassWrapper");
     Object *android_runtime = engine->get_singleton("AndroidRuntime");
 
+    // AndroidRuntime.getActivity() is documented by Godot and the Activity
+    // itself is a valid Android Context for ContentResolver access.
     Variant context_value = android_runtime->call("getActivity");
     String java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
-        result["error"] = String("Could not get Android context: ") + java_error;
+        result["error"] = String("Could not get Android Activity: ") + java_error;
         return result;
     }
 
     Object *context = variant_object(context_value);
     if (context == nullptr) {
-        result["error"] = "AndroidRuntime did not return an application context.";
+        result["error"] = "AndroidRuntime.getActivity() returned null. Check that this is an exported Android build with AndroidRuntime enabled.";
         return result;
     }
 
