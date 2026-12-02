@@ -1,20 +1,45 @@
-# iOS backend — planned
+# iOS Photos backend — native implementation stage
 
-This directory is reserved for the iOS companion plugin.
+This stage adds the platform-native Photos saving layer in Objective-C++.
+It is deliberately separate from the Android MediaStore implementation.
 
-Important platform distinction:
+## Added files
 
-- Android currently uses this repository's C++ GDExtension (`.gdextension`) and `.so` binaries.
-- Godot's documented iOS plugin integration uses a static `.a` library or an `.xcframework` plus a `.gdip` descriptor, placed under `res://ios/plugins/`.
-- iOS plugin methods are exposed through an iOS plugin singleton, so the GDScript-facing facade needs to bridge that singleton while preserving the same high-level operations.
+- `ios/Photos/GalleryBridgePhotos.h`
+- `ios/Photos/GalleryBridgePhotos.mm`
 
-The iOS implementation will use Objective-C++ (`.mm`) and Apple's Photos framework (`Photos` / `PHPhotoLibrary`). It is intentionally not stubbed into a fake binary or marked as supported until it has a real macOS/Xcode build and device test.
+## Current native helper API
 
-Next implementation steps:
+`GBSaveImageToPhotos(NSData *image_data, NSString *album_name, completion)`
 
-1. Add the iOS plugin initialization and singleton bridge.
-2. Implement image encoding and saving through `PHPhotoLibrary`.
-3. Add photo-library authorization handling and custom album support.
-4. Build device and simulator slices and package the static libraries as an XCFramework.
-5. Add the `.gdip` descriptor and iOS export instructions.
-6. Test on a physical iPhone or iPad.
+- Accepts encoded PNG or JPEG bytes.
+- Requests Photos read/write authorization when needed.
+- Saves the image to the user's Photos library.
+- If an album title is supplied, adds the image to that album.
+- Creates the album if it does not already exist.
+- Returns the new `PHAsset.localIdentifier` asynchronously.
+- Delivers completion on the main queue.
+
+`GBRequestPhotoLibraryAccess(completion)` can be called separately to request/check authorization.
+
+## Important integration status
+
+These files are the Photos backend core, **not yet a complete Godot iOS plugin**.
+They do not register a Godot singleton and do not produce an `.xcframework` by themselves.
+The next stage is to add the Godot iOS plugin bridge, expose asynchronous methods/signals to GDScript,
+add the `.gdip` descriptor, and build device/simulator slices on macOS with Xcode.
+
+The native implementation requires the iOS `Photos.framework` and `UIKit.framework`.
+
+The exported app must provide both privacy strings in its Info.plist:
+
+- `NSPhotoLibraryUsageDescription`
+- `NSPhotoLibraryAddUsageDescription`
+
+This implementation requests read/write authorization because adding images to named albums requires album access.
+
+## API design note
+
+Unlike Android MediaStore insertion, Photos writes are asynchronous. The final shared API should therefore
+report completion through a signal or callback instead of pretending the iOS save completed synchronously.
+The returned `PHAsset.localIdentifier` is an iOS Photos identifier, not a `content://` URI.
