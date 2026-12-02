@@ -119,11 +119,22 @@ Dictionary GalleryBridge::save_image(
     }
 
     Variant uri_value = resolver->call("insert", collection_uri, values_value);
-    Object *uri = variant_object(uri_value);
-    if (uri == nullptr) {
-        result["error"] = "MediaStore refused the image insert.";
+
+    Object *java_wrapper = engine->get_singleton("JavaClassWrapper");
+
+    Variant exception = java_wrapper->call("get_exception");
+
+    if (exception.get_type() != Variant::NIL) {
+        result["error"] = String("Android exception: ") + exception.to_string();
         return result;
     }
+
+Object *uri = variant_object(uri_value);
+
+if (uri == nullptr) {
+    result["error"] = "MediaStore returned null without a Java exception.";
+    return result;
+}
 
     Variant stream_value = resolver->call("openOutputStream", uri_value);
     Object *stream = variant_object(stream_value);
