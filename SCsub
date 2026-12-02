@@ -2,7 +2,7 @@
 Import("env")
 
 env.Append(CPPPATH=["src"])
-sources = Glob("src/*.cpp")
+sources = Glob("src/*.cpp") + Glob("src/platforms/android/*.cpp")
 env.SharedLibrary(
     "bin/android/libgodot_gallery_bridge.so",
     sources,
