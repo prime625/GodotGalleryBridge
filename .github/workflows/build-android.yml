@@ -1,4 +1,4 @@
-name: Build Android GDExtension
+name: Build Android GDExtension (All ABIs)
 
 'on':
   push:
@@ -11,8 +11,21 @@ permissions:
   contents: read
 
 jobs:
-  android-arm64:
+  build-android:
+    name: Build ${{ matrix.gdext_arch }}
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scons_arch: arm64
+            gdext_arch: arm64
+          - scons_arch: arm32
+            gdext_arch: arm32
+          - scons_arch: x86_64
+            gdext_arch: x86_64
+          - scons_arch: x86_32
+            gdext_arch: x86
 
     steps:
       - name: Checkout extension
@@ -42,31 +55,54 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install NDK
+      - name: Install Android NDK
         run: |
           sdkmanager "ndk;28.1.13356709"
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.1.13356709" >> $GITHUB_ENV
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.1.13356709" >> "$GITHUB_ENV"
 
-      - name: Verify NDK
+      - name: Build native library
         run: |
-          echo "NDK: $ANDROID_NDK_ROOT"
-          ls "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
+          scons platform=android target=template_release arch=${{ matrix.scons_arch }} api_version=4.7
 
-      - name: Build ARM64 release
+      - name: Stage ABI library
         run: |
-          scons platform=android target=template_release arch=arm64 api_version=4.7
+          mkdir -p "package/addons/gallery_bridge/bin/android/${{ matrix.gdext_arch }}"
+          cp bin/android/libgodot_gallery_bridge.so \
+            "package/addons/gallery_bridge/bin/android/${{ matrix.gdext_arch }}/libgodot_gallery_bridge.so"
 
-      - name: Prepare artifact
-        run: |
-          mkdir -p package/addons/gallery_bridge/bin/android
-          cp bin/android/libgodot_gallery_bridge.so package/addons/gallery_bridge/bin/android/
-          cp addons/gallery_bridge/gallery_bridge.gdextension package/addons/gallery_bridge/
-          cp addons/gallery_bridge/README.txt package/addons/gallery_bridge/
-
-      - name: Upload Android library
+      - name: Upload ABI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GodotGalleryBridge-android-arm64
+          name: gallery-bridge-${{ matrix.gdext_arch }}
+          path: package/
+          if-no-files-found: error
+
+  package:
+    name: Package all Android ABIs
+    needs: build-android
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout extension files
+        uses: actions/checkout@v4
+
+      - name: Download all ABI libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: gallery-bridge-*
+          path: package
+          merge-multiple: true
+
+      - name: Add GDExtension descriptor and documentation
+        run: |
+          mkdir -p package/addons/gallery_bridge
+          cp addons/gallery_bridge/gallery_bridge.gdextension package/addons/gallery_bridge/
+          cp addons/gallery_bridge/README.txt package/addons/gallery_bridge/
+          find package -type f -print
+
+      - name: Upload complete Android package
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodotGalleryBridge-Android-All-ABIs
           path: package/
           if-no-files-found: error
