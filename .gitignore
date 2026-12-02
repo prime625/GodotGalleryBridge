@@ -1,0 +1,7 @@
+.godot/
+*.o
+*.os
+*.so
+godot-cpp/
+.sconsign.dblite
+__pycache__/
