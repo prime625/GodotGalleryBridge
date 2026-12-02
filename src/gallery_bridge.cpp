@@ -124,7 +124,7 @@ Dictionary GalleryBridge::save_image(
     Variant exception = java_wrapper->call("get_exception");
 
     if (exception.get_type() != Variant::NIL) {
-        result["error"] = String("Android exception: ") + exception.to_string();
+        result["error"] = String("Android exception: ") + exception.stringify();
         return result;
     }
 
