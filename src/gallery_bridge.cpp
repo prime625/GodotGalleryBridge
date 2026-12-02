@@ -13,6 +13,27 @@ static Object *variant_object(const Variant &value) {
     return value;
 }
 
+static String get_java_exception(Object *java_wrapper) {
+    if (java_wrapper == nullptr) {
+        return "JavaClassWrapper is unavailable.";
+    }
+
+    Variant exception = java_wrapper->call("get_exception");
+    if (exception.get_type() == Variant::NIL) {
+        return "";
+    }
+
+    Object *exception_object = variant_object(exception);
+    if (exception_object != nullptr) {
+        Variant message = exception_object->call("toString");
+        if (message.get_type() != Variant::NIL) {
+            return message.stringify();
+        }
+    }
+
+    return exception.stringify();
+}
+
 void GalleryBridge::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_available"), &GalleryBridge::is_available);
     ClassDB::bind_method(
@@ -60,35 +81,72 @@ Dictionary GalleryBridge::save_image(
     Object *android_runtime = engine->get_singleton("AndroidRuntime");
 
     Variant context_value = android_runtime->call("getApplicationContext");
+    String java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not get Android context: ") + java_error;
+        return result;
+    }
+
     Object *context = variant_object(context_value);
     if (context == nullptr) {
         result["error"] = "AndroidRuntime did not return an application context.";
         return result;
     }
 
-    Variant media_class_value = java_wrapper->call(
-        "wrap", String("android.provider.MediaStore$Images$Media")
+    // Construct the MediaStore collection URI explicitly. Reading the
+    // EXTERNAL_CONTENT_URI static field through JavaClassWrapper can return null.
+    Variant uri_class_value = java_wrapper->call(
+        "wrap", String("android.net.Uri")
     );
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not wrap android.net.Uri: ") + java_error;
+        return result;
+    }
+
+    Object *uri_class = variant_object(uri_class_value);
+    if (uri_class == nullptr) {
+        result["error"] = "Could not wrap Android Uri class.";
+        return result;
+    }
+
+    Variant collection_uri = uri_class->call(
+        "parse", String("content://media/external/images/media")
+    );
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not create MediaStore URI: ") + java_error;
+        return result;
+    }
+
+    if (collection_uri.get_type() == Variant::NIL ||
+        variant_object(collection_uri) == nullptr) {
+        result["error"] = "Android Uri.parse returned a null URI.";
+        return result;
+    }
+
     Variant values_class_value = java_wrapper->call(
         "wrap", String("android.content.ContentValues")
     );
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not wrap ContentValues: ") + java_error;
+        return result;
+    }
 
-    Object *media_class = variant_object(media_class_value);
     Object *values_class = variant_object(values_class_value);
-    if (media_class == nullptr || values_class == nullptr) {
-        result["error"] = "Could not wrap Android MediaStore classes.";
+    if (values_class == nullptr) {
+        result["error"] = "Could not wrap Android ContentValues class.";
         return result;
     }
-
-    PackedByteArray png = p_image->save_png_to_buffer();
-    if (png.is_empty()) {
-        result["error"] = "Godot could not encode the image as PNG.";
-        return result;
-    }
-
-    Variant collection_uri = media_class->get("EXTERNAL_CONTENT_URI");
 
     Variant values_value = values_class->call("ContentValues");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not create ContentValues: ") + java_error;
+        return result;
+    }
+
     Object *values = variant_object(values_value);
     if (values == nullptr) {
         result["error"] = "Could not create Android ContentValues.";
@@ -99,6 +157,7 @@ Dictionary GalleryBridge::save_image(
     if (album.is_empty()) {
         album = "Godot";
     }
+
     String filename = p_filename.strip_edges();
     if (filename.is_empty()) {
         filename = "godot_image.png";
@@ -108,10 +167,43 @@ Dictionary GalleryBridge::save_image(
     }
 
     values->call("put", String("display_name"), filename);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not set image filename: ") + java_error;
+        return result;
+    }
+
     values->call("put", String("mime_type"), String("image/png"));
-    values->call("put", String("relative_path"), String("Pictures/") + album);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not set image MIME type: ") + java_error;
+        return result;
+    }
+
+    values->call(
+        "put",
+        String("relative_path"),
+        String("Pictures/") + album
+    );
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not set image folder: ") + java_error;
+        return result;
+    }
+
+    PackedByteArray png = p_image->save_png_to_buffer();
+    if (png.is_empty()) {
+        result["error"] = "Godot could not encode the image as PNG.";
+        return result;
+    }
 
     Variant resolver_value = context->call("getContentResolver");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not access ContentResolver: ") + java_error;
+        return result;
+    }
+
     Object *resolver = variant_object(resolver_value);
     if (resolver == nullptr) {
         result["error"] = "Could not access Android ContentResolver.";
@@ -119,23 +211,25 @@ Dictionary GalleryBridge::save_image(
     }
 
     Variant uri_value = resolver->call("insert", collection_uri, values_value);
-
-
-    Variant exception = java_wrapper->call("get_exception");
-
-    if (exception.get_type() != Variant::NIL) {
-        result["error"] = String("Android exception: ") + exception.stringify();
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("MediaStore insert failed: ") + java_error;
         return result;
     }
 
-Object *uri = variant_object(uri_value);
-
-if (uri == nullptr) {
-    result["error"] = "MediaStore returned null without a Java exception.";
-    return result;
-}
+    Object *uri = variant_object(uri_value);
+    if (uri == nullptr) {
+        result["error"] = "MediaStore returned null without a Java exception.";
+        return result;
+    }
 
     Variant stream_value = resolver->call("openOutputStream", uri_value);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not open MediaStore output stream: ") + java_error;
+        return result;
+    }
+
     Object *stream = variant_object(stream_value);
     if (stream == nullptr) {
         result["error"] = "Could not open the MediaStore output stream.";
@@ -144,11 +238,28 @@ if (uri == nullptr) {
 
     // JavaClassWrapper marshals the PackedByteArray to Java byte[].
     stream->call("write", png);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not write image data: ") + java_error;
+        return result;
+    }
+
     stream->call("flush");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not flush image data: ") + java_error;
+        return result;
+    }
+
     stream->call("close");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not close image output stream: ") + java_error;
+        return result;
+    }
 
     result["ok"] = true;
-    result["uri"] = String(uri_value);
+    result["uri"] = uri_value;
     return result;
 #endif
 }
