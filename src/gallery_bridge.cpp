@@ -120,7 +120,6 @@ Dictionary GalleryBridge::save_image(
 
     Variant uri_value = resolver->call("insert", collection_uri, values_value);
 
-    Object *java_wrapper = engine->get_singleton("JavaClassWrapper");
 
     Variant exception = java_wrapper->call("get_exception");
 
