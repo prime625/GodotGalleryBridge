@@ -46,8 +46,7 @@ jobs:
         env:
           ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
         run: |
-          scons platform=android target=template_release arch=arm64
-
+          scons platform=android target=template_release arch=arm64 api_version=4.7
       - name: Prepare artifact
         run: |
           mkdir -p package/addons/gallery_bridge/bin/android
