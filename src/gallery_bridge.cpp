@@ -80,7 +80,7 @@ Dictionary GalleryBridge::save_image(
     Object *java_wrapper = engine->get_singleton("JavaClassWrapper");
     Object *android_runtime = engine->get_singleton("AndroidRuntime");
 
-    Variant context_value = android_runtime->call("getApplicationContext");
+    Variant context_value = android_runtime->call("getActivity");
     String java_error = get_java_exception(java_wrapper);
     if (!java_error.is_empty()) {
         result["error"] = String("Could not get Android context: ") + java_error;
