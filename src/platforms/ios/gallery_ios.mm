@@ -184,4 +184,102 @@ void ios_gallery_save_image(
     });
 }
 
+
+void ios_gallery_save_video(
+    const PackedByteArray &p_video_data,
+    const String &p_album,
+    const String &p_filename,
+    std::function<void(Dictionary)> p_completion
+) {
+    if (p_video_data.is_empty()) {
+        Dictionary result;
+        result["ok"] = false;
+        result["error"] = "The supplied video data is empty.";
+        complete_on_main(p_completion, result);
+        return;
+    }
+
+    NSData *video_data = [NSData dataWithBytes:p_video_data.ptr()
+                                         length:static_cast<NSUInteger>(p_video_data.size())];
+    if (video_data == nil || video_data.length == 0) {
+        Dictionary result;
+        result["ok"] = false;
+        result["error"] = "Could not create NSData from the supplied MP4 data.";
+        complete_on_main(p_completion, result);
+        return;
+    }
+
+    NSString *album_name = [to_ns_string(p_album)
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *filename = to_ns_string(p_filename);
+    if (![filename.lowercaseString hasSuffix:@".mp4"]) {
+        filename = [[filename stringByDeletingPathExtension] stringByAppendingPathExtension:@"mp4"];
+    }
+    BOOL should_add_to_album = album_name.length > 0;
+
+    request_photos_access(^(BOOL granted, NSError *authorization_error) {
+        if (!granted) {
+            Dictionary result;
+            result["ok"] = false;
+            result["error"] = authorization_error.localizedDescription != nil
+                ? String::utf8([authorization_error.localizedDescription UTF8String])
+                : String("Photos permission was not granted.");
+            p_completion(result);
+            return;
+        }
+
+        PHAssetCollection *existing_album = nil;
+        if (should_add_to_album) {
+            PHFetchOptions *fetch_options = [[PHFetchOptions alloc] init];
+            fetch_options.predicate = [NSPredicate predicateWithFormat:@"title == %@", album_name];
+            PHFetchResult<PHAssetCollection *> *albums =
+                [PHAssetCollection fetchAssetCollectionsWithType:PHAssetCollectionTypeAlbum
+                                                         subtype:PHAssetCollectionSubtypeAny
+                                                         options:fetch_options];
+            existing_album = albums.firstObject;
+        }
+
+        __block NSString *asset_identifier = nil;
+        [[PHPhotoLibrary sharedPhotoLibrary] performChanges:^{
+            PHAssetCreationRequest *asset_request = [PHAssetCreationRequest creationRequestForAsset];
+            PHAssetResourceCreationOptions *resource_options =
+                [[PHAssetResourceCreationOptions alloc] init];
+            resource_options.originalFilename = filename;
+            [asset_request addResourceWithType:PHAssetResourceTypeVideo
+                                          data:video_data
+                                      options:resource_options];
+
+            PHObjectPlaceholder *placeholder = asset_request.placeholderForCreatedAsset;
+            asset_identifier = placeholder.localIdentifier;
+
+            if (should_add_to_album && placeholder != nil) {
+                PHAssetCollectionChangeRequest *album_request = nil;
+                if (existing_album != nil) {
+                    album_request = [PHAssetCollectionChangeRequest
+                        changeRequestForAssetCollection:existing_album];
+                } else {
+                    album_request = [PHAssetCollectionChangeRequest
+                        creationRequestForAssetCollectionWithTitle:album_name];
+                }
+                [album_request addAssets:@[placeholder]];
+            }
+        } completionHandler:^(BOOL success, NSError *save_error) {
+            Dictionary result;
+            result["ok"] = success;
+            result["filename"] = String::utf8([filename UTF8String]);
+            result["album"] = String::utf8([album_name UTF8String]);
+            result["mime_type"] = "video/mp4";
+            result["media_type"] = "video";
+            if (success && asset_identifier.length > 0) {
+                result["asset_identifier"] = String::utf8([asset_identifier UTF8String]);
+            } else {
+                result["error"] = save_error.localizedDescription != nil
+                    ? String::utf8([save_error.localizedDescription UTF8String])
+                    : String("Photos could not complete the video save operation.");
+            }
+            complete_on_main(p_completion, result);
+        }];
+    });
+}
+
 } // namespace godot
