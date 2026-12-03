@@ -1,7 +1,7 @@
 [configuration]
 entry_symbol = "gallery_bridge_library_init"
-compatibility_minimum = "4.4"
-reloadable = true
+compatibility_minimum = "4.7"
+reloadable = false
 
 [libraries]
 android.debug.arm64 = "res://addons/gallery_bridge/bin/android/arm64/libgodot_gallery_bridge.so"
@@ -12,3 +12,13 @@ android.debug.x86_64 = "res://addons/gallery_bridge/bin/android/x86_64/libgodot_
 android.release.x86_64 = "res://addons/gallery_bridge/bin/android/x86_64/libgodot_gallery_bridge.so"
 android.debug.x86 = "res://addons/gallery_bridge/bin/android/x86/libgodot_gallery_bridge.so"
 android.release.x86 = "res://addons/gallery_bridge/bin/android/x86/libgodot_gallery_bridge.so"
+ios.debug = "res://addons/gallery_bridge/bin/ios/libgodot_gallery_bridge.ios.template_debug.xcframework"
+ios.release = "res://addons/gallery_bridge/bin/ios/libgodot_gallery_bridge.ios.template_release.xcframework"
+
+[dependencies]
+ios.debug = {
+    "res://addons/gallery_bridge/bin/ios/libgodot-cpp.ios.template_debug.xcframework": ""
+}
+ios.release = {
+    "res://addons/gallery_bridge/bin/ios/libgodot-cpp.ios.template_release.xcframework": ""
+}
