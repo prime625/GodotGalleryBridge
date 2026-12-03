@@ -2,8 +2,12 @@
 Import("env")
 
 env.Append(CPPPATH=["src"])
-sources = Glob("src/*.cpp") + Glob("src/platforms/android/*.cpp")
-env.SharedLibrary(
-    "bin/android/libgodot_gallery_bridge.so",
-    sources,
-)
+platform = env.get("platform", "android")
+
+if platform == "android":
+    sources = Glob("src/*.cpp") + Glob("src/platforms/android/*.cpp")
+    env.SharedLibrary("bin/android/libgodot_gallery_bridge.so", sources)
+elif platform == "ios":
+    env.Append(CXXFLAGS=["-fobjc-arc", "-fmodules", "-fcxx-modules"])
+    sources = Glob("src/*.cpp") + Glob("src/platforms/ios/*.mm")
+    env.StaticLibrary("bin/ios/libgodot_gallery_bridge", sources)
