@@ -13,10 +13,20 @@ class GalleryBridge : public RefCounted {
 
 protected:
     static void _bind_methods();
+    void _emit_image_saved(const Dictionary &p_result);
 
 public:
     bool is_available() const;
+
+    // Synchronous API retained for Android and existing projects.
     Dictionary save_image(
+        const Ref<Image> &p_image,
+        const String &p_album,
+        const String &p_filename
+    );
+
+    // Cross-platform completion API. Emits image_saved(result) when finished.
+    void save_image_async(
         const Ref<Image> &p_image,
         const String &p_album,
         const String &p_filename
@@ -25,4 +35,4 @@ public:
 
 } // namespace godot
 
-#endif
+#endif // GALLERY_BRIDGE_H
