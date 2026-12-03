@@ -21,6 +21,15 @@ void ios_gallery_save_image(
     std::function<void(Dictionary)> p_completion
 );
 
+/// Saves MP4 video bytes to Photos and optionally adds them to an album.
+/// Completion is invoked on the main thread with a result Dictionary.
+void ios_gallery_save_video(
+    const PackedByteArray &p_video_data,
+    const String &p_album,
+    const String &p_filename,
+    std::function<void(Dictionary)> p_completion
+);
+
 } // namespace godot
 
 #endif // GALLERY_IOS_H
