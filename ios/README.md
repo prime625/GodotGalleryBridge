@@ -1,45 +1,56 @@
-# iOS Photos backend — native implementation stage
+# iOS backend — GDExtension XCFramework
 
-This stage adds the platform-native Photos saving layer in Objective-C++.
-It is deliberately separate from the Android MediaStore implementation.
+The iOS backend is implemented as an Objective-C++ source file and compiled into the same C++ GDExtension API used on Android.
 
-## Added files
+## Architecture
 
-- `ios/Photos/GalleryBridgePhotos.h`
-- `ios/Photos/GalleryBridgePhotos.mm`
+- Android: shared GDExtension `.so` binaries, using the existing MediaStore backend.
+- iOS: static GDExtension libraries packaged as device + simulator XCFrameworks.
+- The iOS implementation uses Apple's Photos framework (`PHPhotoLibrary`, `PHAssetCreationRequest`, and `PHAssetCollectionChangeRequest`).
+- `GalleryBridge.save_image()` remains synchronous on Android. iOS Photos writes are asynchronous, so use `save_image_async()` and listen for the `image_saved(result)` signal. The async method is available on both platforms.
 
-## Current native helper API
+## Required iOS privacy descriptions
 
-`GBSaveImageToPhotos(NSData *image_data, NSString *album_name, completion)`
+Add these keys to the exported iOS app's `Info.plist` (or the custom Info.plist used by the export pipeline):
 
-- Accepts encoded PNG or JPEG bytes.
-- Requests Photos read/write authorization when needed.
-- Saves the image to the user's Photos library.
-- If an album title is supplied, adds the image to that album.
-- Creates the album if it does not already exist.
-- Returns the new `PHAsset.localIdentifier` asynchronously.
-- Delivers completion on the main queue.
+```xml
+<key>NSPhotoLibraryUsageDescription</key>
+<string>Gallery Bridge needs access to save images and organize them into albums.</string>
+<key>NSPhotoLibraryAddUsageDescription</key>
+<string>Gallery Bridge saves images you choose to your Photos library.</string>
+```
 
-`GBRequestPhotoLibraryAccess(completion)` can be called separately to request/check authorization.
+Read/write Photos authorization is requested because custom album lookup and creation require library access. The app should explain this purpose clearly to users.
 
-## Important integration status
+## Build
 
-These files are the Photos backend core, **not yet a complete Godot iOS plugin**.
-They do not register a Godot singleton and do not produce an `.xcframework` by themselves.
-The next stage is to add the Godot iOS plugin bridge, expose asynchronous methods/signals to GDScript,
-add the `.gdip` descriptor, and build device/simulator slices on macOS with Xcode.
+Run **Actions → Build iOS GDExtension (XCFramework)**. The workflow builds:
 
-The native implementation requires the iOS `Photos.framework` and `UIKit.framework`.
+- `libgodot_gallery_bridge.ios.template_debug.xcframework`
+- `libgodot_gallery_bridge.ios.template_release.xcframework`
+- matching `libgodot-cpp` XCFramework dependencies
 
-The exported app must provide both privacy strings in its Info.plist:
+The package is intended for Godot 4.7.x and the matching `godot-cpp` `10.0.0-stable` revision.
 
-- `NSPhotoLibraryUsageDescription`
-- `NSPhotoLibraryAddUsageDescription`
+## GDScript example
 
-This implementation requests read/write authorization because adding images to named albums requires album access.
+```gdscript
+var gallery := GalleryBridge.new()
 
-## API design note
+gallery.image_saved.connect(_on_gallery_image_saved)
+gallery.save_image_async(image, "Bible App", "Psalm 119 105.png")
 
-Unlike Android MediaStore insertion, Photos writes are asynchronous. The final shared API should therefore
-report completion through a signal or callback instead of pretending the iOS save completed synchronously.
-The returned `PHAsset.localIdentifier` is an iOS Photos identifier, not a `content://` URI.
+func _on_gallery_image_saved(result: Dictionary) -> void:
+    if result.get("ok", false):
+        print("Saved Photos asset: ", result.get("asset_identifier", result.get("uri", "")))
+    else:
+        push_error(result.get("error", "Gallery save failed"))
+```
+
+The iOS result returns `asset_identifier` (a Photos local identifier); Android returns `uri` (a MediaStore content URI).
+
+## Testing notes
+
+- The GDExtension is not expected to load in the iOS simulator through the regular Android workflow; use an iOS export with the generated XCFrameworks.
+- A physical iPhone/iPad test is still required to verify permission prompts, saving, and custom album creation.
+- The macOS GitHub Actions workflow has not been run from this source package yet. Treat the first Actions run as a build validation step.
