@@ -1,0 +1,96 @@
+name: Build iOS GDExtension (XCFramework)
+
+'on':
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'src/**'
+      - 'SConstruct'
+      - 'SCsub'
+      - 'addons/gallery_bridge/gallery_bridge.gdextension'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build iOS device and simulator libraries
+    runs-on: macos-14
+    steps:
+      - name: Checkout extension
+        uses: actions/checkout@v4
+
+      - name: Checkout matching godot-cpp
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot-cpp
+          ref: 10.0.0-stable
+          path: godot-cpp
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install SCons
+        run: python -m pip install --upgrade scons
+
+      - name: Build debug and release XCFrameworks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package/addons/gallery_bridge/bin/ios
+
+          for target in template_debug template_release; do
+            echo "Building iOS device slice: ${target}"
+            scons platform=ios target="${target}" arch=arm64 ios_simulator=no
+
+            echo "Building iOS simulator slice: ${target}"
+            scons platform=ios target="${target}" arch=universal ios_simulator=yes
+
+            EXT_DEVICE="$(find bin -type f -name 'libgodot_gallery_bridge*.a' | grep "${target}" | grep -v simulator | head -n 1)"
+            EXT_SIMULATOR="$(find bin -type f -name 'libgodot_gallery_bridge*.a' | grep "${target}" | grep simulator | head -n 1)"
+            CPP_DEVICE="$(find godot-cpp/bin -type f -name 'libgodot-cpp*.a' | grep "${target}" | grep 'arm64' | grep -v simulator | head -n 1)"
+            CPP_SIMULATOR="$(find godot-cpp/bin -type f -name 'libgodot-cpp*.a' | grep "${target}" | grep 'universal.simulator' | head -n 1)"
+
+            for artifact in "$EXT_DEVICE" "$EXT_SIMULATOR" "$CPP_DEVICE" "$CPP_SIMULATOR"; do
+              if [[ -z "$artifact" || ! -f "$artifact" ]]; then
+                echo "Required iOS archive was not found: ${artifact:-<empty>}"
+                echo 'Extension archives:'
+                find bin -type f -name '*.a' -print || true
+                echo 'godot-cpp archives:'
+                find godot-cpp/bin -type f -name '*.a' -print || true
+                exit 1
+              fi
+            done
+
+            xcodebuild -create-xcframework \
+              -library "$EXT_DEVICE" \
+              -library "$EXT_SIMULATOR" \
+              -output "package/addons/gallery_bridge/bin/ios/libgodot_gallery_bridge.ios.${target}.xcframework"
+
+            xcodebuild -create-xcframework \
+              -library "$CPP_DEVICE" \
+              -library "$CPP_SIMULATOR" \
+              -output "package/addons/gallery_bridge/bin/ios/libgodot-cpp.ios.${target}.xcframework"
+          done
+
+      - name: Stage extension descriptor and documentation
+        run: |
+          mkdir -p package/addons/gallery_bridge
+          cp addons/gallery_bridge/gallery_bridge.gdextension package/addons/gallery_bridge/
+          cp addons/gallery_bridge/README.txt package/addons/gallery_bridge/
+          cp README.md package/README.md
+          cp ios/README.md package/IOS-README.md
+          find package -maxdepth 7 -type f -print
+
+      - name: Upload iOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodotGalleryBridge-iOS-XCFrameworks
+          path: package/
+          if-no-files-found: error
