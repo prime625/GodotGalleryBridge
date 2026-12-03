@@ -54,3 +54,13 @@ The iOS result returns `asset_identifier` (a Photos local identifier); Android r
 - The GDExtension is not expected to load in the iOS simulator through the regular Android workflow; use an iOS export with the generated XCFrameworks.
 - A physical iPhone/iPad test is still required to verify permission prompts, saving, and custom album creation.
 - The macOS GitHub Actions workflow has not been run from this source package yet. Treat the first Actions run as a build validation step.
+
+
+## MP4 video saving
+
+The shared GDExtension API exposes `save_video_async(path, album, filename)` and
+emits `video_saved(result)` after the Photos Framework finishes. The initial
+implementation submits MP4 bytes using `PHAssetCreationRequest` and
+`PHAssetResourceTypeVideo`. The complete source file is currently buffered in
+memory before submission; use moderate-sized clips until streaming/file-URL
+support is implemented.
