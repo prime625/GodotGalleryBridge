@@ -1,78 +1,81 @@
 # Godot Gallery Bridge
 
-Godot Gallery Bridge is being organized as a cross-platform gallery library.
-The Android backend is working and is preserved in this refactor.
+A cross-platform Godot 4.7 GDExtension for saving Godot images into the device photo library.
 
-## Current status
+## Current implementation
 
-- Android: working C++ GDExtension.
-- Android ABIs: ARM64, ARM32, x86_64 and x86 are built by GitHub Actions.
-- PNG and JPEG saving: supported on Android.
-- iOS: planned; not implemented in this restructuring step.
+- Android: working C++ GDExtension using MediaStore; four ABIs are built by the Android workflow.
+- iOS: Objective-C++ Photos backend integrated into the same GDExtension class; built as static device/simulator XCFrameworks by the iOS workflow.
+- Formats: PNG and JPEG.
+- iOS Photos operations are asynchronous and report completion through `image_saved(result)`.
 
-## Source layout
-
-```text
-src/
-  gallery_bridge.cpp             Shared GDExtension-facing API
-  gallery_bridge.h               Shared GalleryBridge class
-  register_types.cpp             GDExtension registration
-  register_types.h
-  platforms/
-    android/
-      gallery_android.cpp        Existing, working MediaStore backend
-      gallery_android.h          Android backend interface
-
-ios/
-  README.md                      iOS implementation notes
-```
-
-The public Android GDScript API remains unchanged:
+## GDScript API
 
 ```gdscript
 var gallery := GalleryBridge.new()
 
-var result: Dictionary = gallery.save_image(
-    image,
-    "Bible App",
-    "Psalm 119 105.png"
-)
+# Available on both Android and iOS. Connect before calling so the
+# synchronous Android completion cannot be missed.
+gallery.image_saved.connect(_on_gallery_image_saved)
+gallery.save_image_async(image, "Bible App", "Psalm 119 105.png")
 
-if result.get("ok", false):
-    print("Saved: ", result["uri"])
-else:
-    push_error(result.get("error", "Gallery save failed"))
+func _on_gallery_image_saved(result: Dictionary) -> void:
+    if result.get("ok", false):
+        var saved_id: String = result.get("uri", result.get("asset_identifier", ""))
+        print("Image saved: ", saved_id)
+    else:
+        push_error(result.get("error", "Gallery save failed"))
 ```
 
-## Build Android
+The existing synchronous method remains available on Android:
 
-Push to `main` or `master`, or manually run **Actions → Build Android GDExtension (All ABIs)**.
+```gdscript
+var result: Dictionary = gallery.save_image(image, "Bible App", "Psalm 119 105.png")
+```
 
-The workflow builds four separate `.so` binaries and packages the addon:
+On iOS, call `save_image_async()` because Photos authorization and library writes are asynchronous.
+
+### Result fields
+
+- Android success: `ok`, `uri`, `filename`, `album`, `mime_type`.
+- iOS success: `ok`, `asset_identifier`, `filename`, `album`, `mime_type`.
+- Failure: `ok = false`, `error`.
+
+## Repository layout
 
 ```text
+src/
+  gallery_bridge.cpp
+  gallery_bridge.h
+  register_types.cpp
+  register_types.h
+  platforms/
+    android/   # MediaStore C++ backend
+    ios/       # Photos Objective-C++ backend
+
+ios/           # iOS build and permission notes
 addons/gallery_bridge/
   gallery_bridge.gdextension
-  bin/android/
-    arm64/libgodot_gallery_bridge.so
-    arm32/libgodot_gallery_bridge.so
-    x86_64/libgodot_gallery_bridge.so
-    x86/libgodot_gallery_bridge.so
+  bin/          # CI-produced Android .so and iOS XCFrameworks
+.github/workflows/
+  build-android.yml
+  build-ios.yml
 ```
 
-Copy the packaged `addons/gallery_bridge/` folder into your Godot project.
+## Android build
 
-## iOS direction
+Run **Actions → Build Android GDExtension (All ABIs)**. It builds ARM64, ARM32, x86_64 and x86 binaries.
 
-iOS is not just another `.so` target. Godot's documented iOS plugin mechanism uses a static `.a` library or an `.xcframework`, together with a `.gdip` plugin descriptor, placed under `res://ios/plugins/`. It is enabled in the iOS export preset.
+## iOS build
 
-For that reason, the iOS implementation will be added as a companion native iOS plugin using Objective-C++ and Apple's Photos framework. We will keep its GDScript-facing operations aligned with the Android API, while respecting the different iOS plugin-loading mechanism.
+Run **Actions → Build iOS GDExtension (XCFramework)** on GitHub. It uses a macOS runner with Xcode to build device and simulator slices for debug and release, then packages both the extension and matching `godot-cpp` dependency as XCFrameworks.
 
-The iOS backend is deliberately not advertised as working yet. The current Android GDExtension remains unchanged in behavior.
+For iOS export, add `NSPhotoLibraryUsageDescription` and `NSPhotoLibraryAddUsageDescription` to the exported app's `Info.plist`. See `ios/README.md`.
 
-## Requirements
+## Version alignment
 
-- Godot 4.7.x.
-- Matching `godot-cpp` release (`10.0.0-stable`, API 4.7 in the Android workflow).
-- Android SDK and NDK for Android builds.
-- macOS and Xcode for building and exporting the iOS plugin and app.
+The project targets Godot 4.7.x and `godot-cpp` `10.0.0-stable` / API 4.7. Keep the extension and `godot-cpp` revisions aligned.
+
+## Validation status
+
+Android was previously tested successfully. The iOS source and workflow are prepared, but the first macOS Actions build and a physical-device test are still required before describing iOS as verified.
