@@ -1,13 +1,16 @@
 # Godot Gallery Bridge
 
-A cross-platform Godot 4.7 GDExtension for saving Godot images into the device photo library.
+A cross-platform Godot 4.7 GDExtension for saving images and MP4 videos into the device photo library.
 
 ## Current implementation
 
 - Android: working C++ GDExtension using MediaStore; four ABIs are built by the Android workflow.
 - iOS: Objective-C++ Photos backend integrated into the same GDExtension class; built as static device/simulator XCFrameworks by the iOS workflow.
-- Formats: PNG and JPEG.
-- iOS Photos operations are asynchronous and report completion through `image_saved(result)`.
+- Image formats: PNG and JPEG.
+- Video format: MP4 (`video/mp4`).
+- Video saving accepts `res://`, `user://`, or absolute file paths.
+- Video saving currently buffers the complete file in memory; use moderate-sized clips until a streaming implementation is added.
+- iOS Photos operations are asynchronous and report completion through `image_saved(result)` and `video_saved(result)`.
 
 ## GDScript API
 
@@ -18,6 +21,17 @@ var gallery := GalleryBridge.new()
 # synchronous Android completion cannot be missed.
 gallery.image_saved.connect(_on_gallery_image_saved)
 gallery.save_image_async(image, "Bible App", "Psalm 119 105.png")
+
+# Save an MP4 from res://, user://, or an absolute path.
+gallery.video_saved.connect(_on_gallery_video_saved)
+gallery.save_video_async("user://recordings/sermon.mp4", "Bible App", "Sermon.mp4")
+
+func _on_gallery_video_saved(result: Dictionary) -> void:
+    if result.get("ok", false):
+        var saved_id: String = result.get("uri", result.get("asset_identifier", ""))
+        print("Video saved: ", saved_id)
+    else:
+        push_error(result.get("error", "Video save failed"))
 
 func _on_gallery_image_saved(result: Dictionary) -> void:
     if result.get("ok", false):
@@ -38,7 +52,8 @@ On iOS, call `save_image_async()` because Photos authorization and library write
 ### Result fields
 
 - Android success: `ok`, `uri`, `filename`, `album`, `mime_type`.
-- iOS success: `ok`, `asset_identifier`, `filename`, `album`, `mime_type`.
+- iOS success: `ok`, `asset_identifier`, `filename`, `album`, `mime_type`, and `media_type` for videos.
+- Video success: Android returns `uri`; iOS returns `asset_identifier`; both include `filename`, `album`, `mime_type`, and `media_type`.
 - Failure: `ok = false`, `error`.
 
 ## Repository layout
@@ -78,4 +93,4 @@ The project targets Godot 4.7.x and `godot-cpp` `10.0.0-stable` / API 4.7. Keep 
 
 ## Validation status
 
-Android was previously tested successfully. The iOS source and workflow are prepared, but the first macOS Actions build and a physical-device test are still required before describing iOS as verified.
+Android image saving was tested successfully, and the iOS XCFramework workflow has passed in GitHub Actions. Runtime testing on a physical iOS device has not yet been performed.
