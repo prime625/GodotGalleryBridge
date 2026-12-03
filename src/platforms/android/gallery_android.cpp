@@ -251,4 +251,186 @@ Dictionary android_gallery_save_image(
 #endif
 }
 
+
+Dictionary android_gallery_save_video(
+    const PackedByteArray &p_video_data,
+    const String &p_album,
+    const String &p_filename
+) {
+    Dictionary result;
+    result["ok"] = false;
+
+#ifndef ANDROID_ENABLED
+    result["error"] = "The Android Gallery backend is only available on Android.";
+    return result;
+#else
+    if (p_video_data.is_empty()) {
+        result["error"] = "The supplied video data is empty.";
+        return result;
+    }
+
+    Engine *engine = Engine::get_singleton();
+    if (!engine->has_singleton("JavaClassWrapper") || !engine->has_singleton("AndroidRuntime")) {
+        result["error"] = "JavaClassWrapper or AndroidRuntime is unavailable.";
+        return result;
+    }
+
+    Object *java_wrapper = engine->get_singleton("JavaClassWrapper");
+    Object *android_runtime = engine->get_singleton("AndroidRuntime");
+    Variant context_value = android_runtime->call("getActivity");
+    String java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not get Android Activity: ") + java_error;
+        return result;
+    }
+    Object *context = variant_object(context_value);
+    if (context == nullptr) {
+        result["error"] = "AndroidRuntime.getActivity() returned null.";
+        return result;
+    }
+
+    String filename = p_filename.strip_edges();
+    if (filename.is_empty()) filename = "godot_video.mp4";
+    if (!filename.to_lower().ends_with(".mp4")) filename = filename.get_basename() + ".mp4";
+    filename = filename.get_file();
+
+    String album = p_album.strip_edges();
+    if (album.is_empty()) album = "Godot";
+    album = album.replace("/", "_").replace("\\", "_");
+
+    Variant uri_class_value = java_wrapper->call("wrap", String("android.net.Uri"));
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not wrap android.net.Uri: ") + java_error;
+        return result;
+    }
+    Object *uri_class = variant_object(uri_class_value);
+    if (uri_class == nullptr) {
+        result["error"] = "Could not wrap Android Uri class.";
+        return result;
+    }
+
+    Variant collection_uri = uri_class->call(
+        "parse", String("content://media/external/video/media")
+    );
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not create MediaStore video URI: ") + java_error;
+        return result;
+    }
+    if (variant_object(collection_uri) == nullptr) {
+        result["error"] = "Android Uri.parse returned a null video URI.";
+        return result;
+    }
+
+    Variant values_class_value = java_wrapper->call("wrap", String("android.content.ContentValues"));
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not wrap ContentValues: ") + java_error;
+        return result;
+    }
+    Object *values_class = variant_object(values_class_value);
+    if (values_class == nullptr) {
+        result["error"] = "Could not wrap Android ContentValues class.";
+        return result;
+    }
+
+    Variant values_value = values_class->call("ContentValues");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not create ContentValues: ") + java_error;
+        return result;
+    }
+    Object *values = variant_object(values_value);
+    if (values == nullptr) {
+        result["error"] = "Could not create Android ContentValues.";
+        return result;
+    }
+
+    values->call("put", String("_display_name"), filename);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not set video filename: ") + java_error;
+        return result;
+    }
+    values->call("put", String("mime_type"), String("video/mp4"));
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not set video MIME type: ") + java_error;
+        return result;
+    }
+    values->call("put", String("relative_path"), String("Movies/") + album);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not set video folder: ") + java_error;
+        return result;
+    }
+
+    Variant resolver_value = context->call("getContentResolver");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not access ContentResolver: ") + java_error;
+        return result;
+    }
+    Object *resolver = variant_object(resolver_value);
+    if (resolver == nullptr) {
+        result["error"] = "Could not access Android ContentResolver.";
+        return result;
+    }
+
+    Variant uri_value = resolver->call("insert", collection_uri, values_value);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("MediaStore video insert failed: ") + java_error;
+        return result;
+    }
+    Object *uri = variant_object(uri_value);
+    if (uri == nullptr) {
+        result["error"] = "MediaStore returned null while creating the video entry.";
+        return result;
+    }
+
+    Variant stream_value = resolver->call("openOutputStream", uri_value);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not open video output stream: ") + java_error;
+        return result;
+    }
+    Object *stream = variant_object(stream_value);
+    if (stream == nullptr) {
+        result["error"] = "Could not open the MediaStore video output stream.";
+        return result;
+    }
+
+    stream->call("write", p_video_data);
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        stream->call("close");
+        result["error"] = String("Could not write video data: ") + java_error;
+        return result;
+    }
+    stream->call("flush");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        stream->call("close");
+        result["error"] = String("Could not flush video data: ") + java_error;
+        return result;
+    }
+    stream->call("close");
+    java_error = get_java_exception(java_wrapper);
+    if (!java_error.is_empty()) {
+        result["error"] = String("Could not close video output stream: ") + java_error;
+        return result;
+    }
+
+    result["ok"] = true;
+    result["uri"] = get_java_object_string(uri);
+    result["filename"] = filename;
+    result["album"] = album;
+    result["mime_type"] = "video/mp4";
+    result["media_type"] = "video";
+    return result;
+#endif
+}
+
 } // namespace godot
