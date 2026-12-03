@@ -1,6 +1,7 @@
 #include "gallery_bridge.h"
 
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 
 #ifdef ANDROID_ENABLED
@@ -59,7 +60,12 @@ void GalleryBridge::_bind_methods() {
         D_METHOD("save_image_async", "image", "album", "filename"),
         &GalleryBridge::save_image_async
     );
+    ClassDB::bind_method(
+        D_METHOD("save_video_async", "path", "album", "filename"),
+        &GalleryBridge::save_video_async
+    );
     ADD_SIGNAL(MethodInfo("image_saved", PropertyInfo(Variant::DICTIONARY, "result")));
+    ADD_SIGNAL(MethodInfo("video_saved", PropertyInfo(Variant::DICTIONARY, "result")));
 }
 
 bool GalleryBridge::is_available() const {
@@ -128,6 +134,55 @@ void GalleryBridge::save_image_async(
 #endif
 }
 
-void GalleryBridge::_emit_image_saved(const Dictionary &p_result) {
-    emit_signal("image_saved", p_result);
+void GalleryBridge::save_video_async(
+    const String &p_path,
+    const String &p_album,
+    const String &p_filename
+) {
+    String source_path = p_path.strip_edges();
+    if (source_path.is_empty()) {
+        emit_signal("video_saved", make_error("A video file path is required."));
+        return;
+    }
+
+    // The initial cross-platform implementation buffers the source file.
+    // This keeps the Android and Photos backends simple and consistent.
+    PackedByteArray video_data = FileAccess::get_file_as_bytes(source_path);
+    if (video_data.is_empty()) {
+        emit_signal("video_saved", make_error(
+            String("Could not read video file or file is empty: ") + source_path
+        ));
+        return;
+    }
+
+    String filename = p_filename.strip_edges();
+    if (filename.is_empty()) {
+        filename = source_path.get_file();
+    }
+    if (filename.is_empty()) {
+        filename = "godot_video.mp4";
+    }
+    if (!filename.to_lower().ends_with(".mp4")) {
+        filename = filename.get_basename() + ".mp4";
+    }
+    filename = filename.get_file();
+
+#ifdef ANDROID_ENABLED
+    emit_signal("video_saved", android_gallery_save_video(video_data, p_album, filename));
+#elif defined(IOS_ENABLED)
+    Ref<GalleryBridge> keep_alive(this);
+    ios_gallery_save_video(
+        video_data,
+        p_album,
+        filename,
+        [keep_alive](Dictionary p_result) mutable {
+            if (keep_alive.is_valid()) {
+                keep_alive->emit_signal("video_saved", p_result);
+            }
+        }
+    );
+#else
+    emit_signal("video_saved", make_error("GalleryBridge is only available on Android and iOS."));
+#endif
 }
+
